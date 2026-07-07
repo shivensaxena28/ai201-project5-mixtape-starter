@@ -72,4 +72,14 @@ Take the "notify the sharer" feature, which two actions are supposed to trigger:
 
 **Fix and side-effect check.** Removed the `and today.weekday() != 6` clause so the branch is just `elif days_since_last == 1:`. Side-effect check: I re-ran all five streak tests. Beyond the Sunday case, I specifically confirmed the two branches adjacent to the boundary still behave: `test_streak_resets_after_skipped_day` (a 2-day gap → the `else` still resets to 1) and `test_streak_does_not_double_count_same_day` (`days_since_last == 0` → early return, no change). Both pass, so the fix restored the Sunday case without weakening the genuine reset path.
 
+### Issue #5 — The last song in a playlist never shows up (`playlist_service.py`)
+
+**How I reproduced it.** Seeded the DB and called `get_playlist_songs` on the "Late Night Vibes" playlist, which the seed populates with **7** entries. It returned **6** songs (`Midnight Drive` … `Golden Hour`), missing the 7th. I cross-checked by counting the raw rows in `playlist_entries` for that playlist (`7`), confirming a song exists in the join table but is absent from the returned list. The provided `test_playlist_returns_all_songs` (expects 5, seeds 5) also failed, returning 4.
+
+**How I found the root cause.** This one was fast because the symptom ("last item missing") is a classic slice/off-by-one signature. I opened `get_playlist_songs`, read the query — it correctly joins `Song` to `playlist_entries`, filters by `playlist_id`, and orders by `asc(position)`, so ordering and filtering were fine. The give-away was the very last line: `return [song.to_dict() for song in songs[:-1]]`. The `[:-1]` slice drops the final element of an already-correct list. The function's own docstring says "returns **all** songs," which contradicted the slice — that mismatch is what made me certain this was the cause rather than a query problem.
+
+**The root cause.** The list comprehension iterates `songs[:-1]` instead of `songs`. `songs` is the fully-ordered result of the query; `[:-1]` is a Python slice meaning "everything except the last element." So the query fetched all N songs correctly and the code then deliberately discarded the highest-`position` one before serializing. Because it's a slice and not a query bug, it affected *every* playlist uniformly (always exactly the last-positioned song) — and would silently return `[]` for a 1-song playlist.
+
+**Fix and side-effect check.** Changed `songs[:-1]` to `songs`. Side-effect check: the risky edge case for a slice fix is the empty playlist — I confirmed `test_empty_playlist_returns_empty_list` still passes (an empty query result serializes to `[]` with no `IndexError`), and `test_playlist_returns_songs_in_order` passes, so ordering by `position` is preserved and no duplicate/last element is introduced. I also confirmed the seeded 7-song playlist now returns all 7.
+
 
