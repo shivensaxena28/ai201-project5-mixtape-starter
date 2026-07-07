@@ -120,5 +120,17 @@ Take the "notify the sharer" feature, which two actions are supposed to trigger:
 
 **Fix and side-effect check.** Added `.distinct()` to the query so de-duplication is explicit and correct regardless of ORM row-uniquing behavior. Side-effect check: I re-ran the seed and confirmed the raw join still produces 3 rows (the fan-out is real) while `search_songs("Crown Heights")` returns exactly one song; searched a broad term (`"e"`) and confirmed no title appears more than once; verified a no-tag song and a one-tag song each still return once; and confirmed a no-match query still returns `[]`. All search tests and the full suite (13) remain green. Because `.distinct()` on a single-entity query dedupes by the selected `Song` columns, it cannot drop legitimately distinct songs.
 
+---
+
+## Regression Tests
+
+The starter suite already had tests that encode the correct behavior for Issues #1, #3, and #5. The two bugs with **no** coverage — and therefore the two worth adding tests for — were #2 (feed window) and #4 (rating notifications). I added:
+
+- **`tests/test_notifications.py`** — `test_rating_notifies_sharer` seeds a song shared by one user, has a *different* user rate it, and asserts the sharer receives exactly one `song_rated` notification whose body names the rater. **This test fails against the buggy `rate_song`**, which upserted the `Rating` but never called `create_notification`, so the sharer had 0 notifications. I verified this directly: checking out the pre-fix `notification_service.py` and running the test yields `assert 0 == 1`. A companion test, `test_rating_own_song_does_not_notify`, pins the self-guard so the fix can't over-notify.
+
+- **`tests/test_feed.py`** — `test_stale_listen_excluded_from_listening_now` makes a friend whose only listen was **2 hours ago** and asserts they do *not* appear in "Friends Listening Now." **This fails against the buggy 24-hour `RECENT_THRESHOLD`** (the friend appears). I verified it by temporarily restoring `timedelta(hours=24)` and watching the test fail. `test_recent_listen_appears_in_listening_now` (a 5-minute-old listen) guards the other side of the boundary, so the window can't just be shrunk to nothing.
+
+Both new tests pass against the fixed code; the full suite is now **17 passed** (13 original + 4 new).
+
 
 
