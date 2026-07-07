@@ -132,5 +132,37 @@ The starter suite already had tests that encode the correct behavior for Issues 
 
 Both new tests pass against the fixed code; the full suite is now **17 passed** (13 original + 4 new).
 
+---
+
+## Commit History (`git log --oneline` on `bugfix/mixtape`)
+
+![git log on bugfix/mixtape](docs/git-log.png)
+
+```
+5d4a565 test: add regression tests for rating notifications and feed window
+0fc9f41 fix: de-duplicate song search results with distinct()
+9820d95 fix: narrow Friends Listening Now window from 24h to 30 minutes
+8085d6a fix: notify the song sharer when their song is rated
+cbc0027 fix: return all playlist songs instead of dropping the last one
+17d61ea fix: increment streak on consecutive days including Sunday
+f9e06e2 docs: add codebase map and AI usage section to submission
+2dfdeaa Add .gitignore file and update README with setup instructions
+7b64551 initial commit
+```
+
+Five separate `fix:` commits, one per bug (Issues #1–#5), plus the codebase-map doc commit and the regression-test commit. Each fix message identifies the bug without needing to read the diff.
+
+## Summary
+
+| Issue | Bug | File | Fix |
+|-------|-----|------|-----|
+| #1 | Streak resets when the week crosses a Sunday | `streak_service.py` | Removed the `today.weekday() != 6` clause from the increment condition |
+| #2 | "Listening Now" shows friends from up to a day ago | `feed_service.py` | `RECENT_THRESHOLD` 24h → 30 min |
+| #3 | Multi-tag songs can duplicate in search | `search_service.py` | Added `.distinct()` (see honesty note — masked at runtime by ORM entity-uniquing) |
+| #4 | Rating a song never notified the sharer | `notification_service.py` | Added a `create_notification` block to `rate_song`, mirroring `add_to_playlist` |
+| #5 | Last song in a playlist never shows | `playlist_service.py` | `songs[:-1]` → `songs` |
+
+All five bugs fixed; four (#1, #2, #4, #5) reproduced at runtime and one (#3) fixed with a documented explanation of why it doesn't surface under SQLAlchemy 2.0.51. Regression tests added for the two bugs (#2, #4) the starter suite didn't cover.
+
 
 
