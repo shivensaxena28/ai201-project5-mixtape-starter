@@ -82,4 +82,21 @@ Take the "notify the sharer" feature, which two actions are supposed to trigger:
 
 **Fix and side-effect check.** Changed `songs[:-1]` to `songs`. Side-effect check: the risky edge case for a slice fix is the empty playlist — I confirmed `test_empty_playlist_returns_empty_list` still passes (an empty query result serializes to `[]` with no `IndexError`), and `test_playlist_returns_songs_in_order` passes, so ordering by `position` is preserved and no duplicate/last element is introduced. I also confirmed the seeded 7-song playlist now returns all 7.
 
+### Issue #4 — Notified when a friend added my song to a playlist, but not when they rated it (`notification_service.py`)
+
+**How I reproduced it.** With seeded data, I picked a song shared by `simone`, had `darius` rate it 5/5 via `rate_song(darius.id, song.id, 5)`, then queried `get_notifications(simone.id)`. The count stayed at **0**. For contrast I ran the working path — adding a song to a playlist *did* create a `song_added_to_playlist` notification for the sharer — confirming the asymmetry described in the issue: playlist-adds notify, ratings don't.
+
+**How I found the root cause.** I traced both flows from their routes. Rating: `POST /songs/<id>/rate` → `routes/songs.py:rate` → `notification_service.rate_song`. Playlist-add: `POST /playlists/<id>/songs` → `routes/playlists.py:add_song` → `notification_service.add_to_playlist`. Both target functions live in the same file, so I read them side by side. `add_to_playlist` ends with an explicit block: `if song.shared_by != added_by_user_id: create_notification(user_id=song.shared_by, notification_type="song_added_to_playlist", ...)`. `rate_song` upserts the `Rating`, commits, and returns — there is **no `create_notification` call anywhere in it.** The moment I confirmed the working path's notify-block had no counterpart in `rate_song`, I knew this was the root cause: as the hint said, it's architectural (a whole missing step), not a typo.
+
+**The root cause.** `rate_song` never notifies anyone. The notification feature is implemented per-action, and the rating action simply omits the notify step that the playlist-add action performs. The correct behavior requires the same "notify the content owner when someone else interacts with their content" step that `add_to_playlist` already models — including the self-interaction guard (`song.shared_by != user_id`) so users aren't notified about rating their own songs.
+
+**Fix and side-effect check.** After the rating commits, I added a block mirroring `add_to_playlist`: `if song.shared_by != user_id: create_notification(user_id=song.shared_by, notification_type="song_rated", body=f"{rater.username} rated your song '{song.title}' {score}/5.")`. `song` and `rater` are already loaded earlier in the function, so no extra queries. Side-effect checks, all verified by running them:
+1. **Another user rates → exactly one notification** with the correct body.
+2. **The sharer rates their own song → no notification** (the `!=` self-guard fires, matching `add_to_playlist`'s behavior).
+3. **The existing playlist-add notification path still fires** unchanged (`song_added_to_playlist`), so I didn't disturb the shared `create_notification` helper — this is the "beyond it-still-runs" check: I exercised the *other* notification code path that touches the same helper and confirmed its output type and count were unaffected.
+4. Full `pytest` suite stays green (13 passed).
+
+*Discovered in passing (out of scope):* while side-effect-checking the playlist path, I found that `add_to_playlist` cannot add a song that isn't already in the playlist — `playlist.songs.append(song)` doesn't populate the `NOT NULL` `position` column on `playlist_entries`, raising an `IntegrityError` on commit. This is a real latent bug but is not one of the five listed issues and is unrelated to the rating notification, so I left it untouched to keep this fix targeted.
+
+
 
