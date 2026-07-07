@@ -62,4 +62,14 @@ Take the "notify the sharer" feature, which two actions are supposed to trigger:
 
 ## Root Cause Analysis Entries
 
-<!-- entries added below as each bug is fixed -->
+### Issue #1 — My listening streak keeps resetting (`streak_service.py`)
+
+**How I reproduced it.** Ran the provided suite (`pytest tests/`) against the untouched code. `test_streak_increments_on_sunday` failed: it feeds a listen on Saturday 2024-06-15 (streak → 1) then Sunday 2024-06-16 and asserts the streak becomes 2, but it stayed at **1**. I reproduced it in isolation too: any user who listens on consecutive days where the *second* day is a Sunday sees their streak reset to 1 instead of incrementing.
+
+**How I found the root cause.** Started from the failing test, which pointed at `update_listening_streak`. I read the branch that decides increment-vs-reset (lines 70–76). The increment branch was `elif days_since_last == 1 and today.weekday() != 6:`. I asked myself what `weekday()` returns for Sunday, confirmed it is **6** (Monday is 0, Sunday is 6), and that was the moment it clicked: the extra `and today.weekday() != 6` clause silently excludes Sundays from the "consecutive day" case.
+
+**The root cause.** `datetime.date.weekday()` returns `6` for Sunday. The increment condition required both `days_since_last == 1` *and* `today.weekday() != 6`. So when a user listened yesterday and today happens to be Sunday, `days_since_last == 1` is true but `today.weekday() != 6` is **false**, so the `elif` fails and control falls through to the `else` branch, which sets `user.listening_streak = 1`. The result: every streak that crossed into a Sunday was reset to 1 instead of incremented. There is no rule in the streak spec that treats Sundays specially — the clause was simply wrong. The *correct* behavior needs nothing more than "listened yesterday → increment," because the calendar day of the week is irrelevant to whether two listens are on consecutive days.
+
+**Fix and side-effect check.** Removed the `and today.weekday() != 6` clause so the branch is just `elif days_since_last == 1:`. Side-effect check: I re-ran all five streak tests. Beyond the Sunday case, I specifically confirmed the two branches adjacent to the boundary still behave: `test_streak_resets_after_skipped_day` (a 2-day gap → the `else` still resets to 1) and `test_streak_does_not_double_count_same_day` (`days_since_last == 0` → early return, no change). Both pass, so the fix restored the Sunday case without weakening the genuine reset path.
+
+
